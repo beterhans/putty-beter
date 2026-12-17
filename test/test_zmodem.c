@@ -382,6 +382,67 @@ static void test_passthrough(void)
     zmodem_free(zm);
 }
 
+/*
+ * PuTTY-beter: the engine side of the front end's flush timer. A held
+ * partial-prologue byte (an interactive '*') must be releasable on demand, and
+ * flushing must never disturb prologue detection or the engine's state.
+ */
+static void test_flush(void)
+{
+    Cap c; ZmodemCallbacks cb; Zmodem *zm;
+    size_t before;
+
+    cap_init(&c);
+    cb = callbacks_for(&c);
+    zm = zmodem_new(&cb);
+    c.zm = zm;
+
+    /* A lone '*' is held: not on the terminal yet, but holding() says so. */
+    zmodem_feed_in(zm, "*", 1);
+    CHECK(zmodem_holding(zm), "a lone '*' is not reported as held");
+    CHECK(c.termlen == 0, "a held '*' reached the terminal anyway");
+
+    /* Flushing releases it, in place, and clears the hold. */
+    zmodem_flush(zm);
+    CHECK(!zmodem_holding(zm), "still holding after a flush");
+    CHECK(c.termlen == 1 && c.term[0] == '*',
+          "flush did not release the '*' to the terminal");
+
+    /* A longer partial prologue is held too, and flushes as a unit. */
+    zmodem_feed_in(zm, "**\x18\x42", 4);
+    CHECK(zmodem_holding(zm), "a prologue prefix is not reported as held");
+    CHECK(c.termlen == 1, "a held prologue prefix reached the terminal");
+    zmodem_flush(zm);
+    CHECK(!zmodem_holding(zm), "still holding a prologue prefix after flush");
+    CHECK(c.termlen == 5 && memcmp(c.term + 1, "**\x18\x42", 4) == 0,
+          "a flushed prologue prefix came out wrong");
+
+    /* Flushing with nothing held is a no-op, not a crash. */
+    before = c.termlen;
+    zmodem_flush(zm);
+    CHECK(c.termlen == before, "a flush with nothing held changed the output");
+
+    /*
+     * After a flush the engine is clean: a real prologue still starts a
+     * transfer, so the timer can never suppress detection. (ZRQINIT: the last
+     * prologue byte is '0', so we are the receiver.)
+     */
+    {
+        static const unsigned char pro[] = {
+            0x2A, 0x2A, 0x18, 0x42, 0x30, 0x30,
+            0x30, 0x30, 0x30, 0x30, 0x30, 0x30,
+            0x30, 0x30, 0x30, 0x30,
+            0x0D, 0x0A, 0x11
+        };
+        zmodem_feed_in(zm, pro, sizeof(pro));
+        CHECK(zmodem_active(zm),
+              "a real prologue did not start a transfer after a flush");
+        CHECK(!zmodem_holding(zm), "a started transfer reports as holding");
+    }
+
+    zmodem_free(zm);
+}
+
 static void test_prologue_split(void)
 {
     /*
@@ -779,6 +840,7 @@ int main(void)
 
     printf("  [test] crc_vectors\n");   test_crc_vectors();
     printf("  [test] passthrough\n");     test_passthrough();
+    printf("  [test] flush\n");           test_flush();
     printf("  [test] prologue_split\n");  test_prologue_split();
     printf("  [test] zrinit_bytes\n");    test_zrinit_bytes();
     printf("  [test] receive\n");         test_receive();

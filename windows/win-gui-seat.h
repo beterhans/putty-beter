@@ -144,6 +144,7 @@ struct WinGuiSeat {
     bool zm_in_engine;              /* zmodem_feed_in() is on the stack */
     unsigned char *zm_pending;      /* bytes that arrived while it was */
     size_t zm_pendinglen, zm_pendingalloc;
+    int zm_flush_ms;                /* how quiet counts as quiet (CONF) */
     FILE *zm_file;                  /* the local file in use, if any */
     Filename *zm_path;              /* its path, for deleting a partial one */
     HWND zm_dialog;                 /* the progress window, NULL if none */

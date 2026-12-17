@@ -1662,6 +1662,32 @@ bool zmodem_active(Zmodem *zm)
     return zm && zm->state != ZMST_IDLE && zm->state != ZMST_DONE;
 }
 
+/*
+ * True while the engine is holding back bytes that could open a transfer.
+ * Only meaningful while scanning for a prologue: during or after a transfer
+ * nothing is held, so the front end's flush timer stays out of the way.
+ */
+bool zmodem_holding(Zmodem *zm)
+{
+    return zm && zm->state == ZMST_IDLE && zm->prolen > 0;
+}
+
+/*
+ * Release any held partial-prologue bytes to the terminal and forget them.
+ * Called by the front end when the output stream has gone quiet while bytes
+ * were held, so an interactive '*' is not left invisible. Safe to call at any
+ * time: it does nothing unless a partial match is actually being held.
+ */
+void zmodem_flush(Zmodem *zm)
+{
+    if (!zm || zm->state != ZMST_IDLE || zm->prolen == 0)
+        return;
+    zmtrace(zm, "flushed %lu held byte(s) to the terminal",
+            (unsigned long)zm->prolen);
+    zm_emit(zm, zm->pro, zm->prolen);
+    zm->prolen = 0;
+}
+
 void zmodem_key(Zmodem *zm, const void *data, size_t len)
 {
     const unsigned char *p = (const unsigned char *)data;

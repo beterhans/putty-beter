@@ -193,6 +193,9 @@ struct GtkFrontend {
     bool zm_in_engine;              /* zmodem_feed_in() is on the stack */
     unsigned char *zm_pending;      /* bytes that arrived while it was */
     size_t zm_pendinglen, zm_pendingalloc;
+    guint zm_flush_timer;           /* one-shot: release a held '*' when the
+                                     * output stream goes quiet (0 = none) */
+    int zm_flush_ms;                /* how quiet counts as quiet (CONF) */
     FILE *zm_file;                  /* the local file in use, if any */
     char *zm_path;                  /* its path */
     GtkWidget *zm_dialog, *zm_label, *zm_bar;
@@ -910,6 +913,14 @@ static void zm_start(GtkFrontend *inst)
 
     if (inst->zmodem)
         return;
+    /*
+     * PuTTY-beter: the flush-timeout setting (CONF_zmodem_flush_ms), read once
+     * per session. A 0/negative entry means "release as soon as the stream is
+     * idle"; the saved default (300) comes from conf.h.
+     */
+    inst->zm_flush_ms = conf_get_int(inst->conf, CONF_zmodem_flush_ms);
+    if (inst->zm_flush_ms < 1)
+        inst->zm_flush_ms = 1;
     memset(&cb, 0, sizeof(cb));
     cb.ctx = inst;
     cb.send = zm_send;
@@ -944,6 +955,56 @@ static void zm_stop(GtkFrontend *inst)
     sfree(inst->zm_pending);
     inst->zm_pending = NULL;
     inst->zm_pendinglen = inst->zm_pendingalloc = 0;
+    if (inst->zm_flush_timer) {
+        g_source_remove(inst->zm_flush_timer);
+        inst->zm_flush_timer = 0;
+    }
+}
+
+/*
+ * PuTTY-beter: how long the output stream must stay quiet before a held
+ * partial-prologue byte (an interactive '*') is released to the screen. The
+ * interval is CONF_zmodem_flush_ms (default 300, read into zm_flush_ms in
+ * zm_start). A real ZMODEM prologue arrives as one burst, far inside this, so
+ * transfer detection is unaffected; it only bounds how long a lone '*' can stay
+ * invisible.
+ */
+static gboolean zm_flush_cb(void *data)
+{
+    GtkFrontend *inst = (GtkFrontend *)data;
+    inst->zm_flush_timer = 0;
+    if (inst->zmodem) {
+        if (getenv("PUTTY_DIAG"))
+            fprintf(stderr, "[zmodem] flush timer fired, releasing held "
+                    "prologue bytes\n");
+        zmodem_flush(inst->zmodem);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+/*
+ * (Re)start the one-shot flush timer after a feed. Called on every feed: when
+ * the engine is holding bytes the timer is (re)set so it measures silence from
+ * the *last* output, and when nothing is held it is cancelled, because there is
+ * then nothing to release. See zmodem.h for why the hold exists at all.
+ */
+static void zm_schedule_flush(GtkFrontend *inst)
+{
+    if (!inst->zmodem)
+        return;
+    if (!zmodem_holding(inst->zmodem)) {
+        if (inst->zm_flush_timer) {
+            g_source_remove(inst->zm_flush_timer);
+            inst->zm_flush_timer = 0;
+        }
+        return;
+    }
+    if (inst->zm_flush_timer)
+        g_source_remove(inst->zm_flush_timer);
+    inst->zm_flush_timer = g_timeout_add(inst->zm_flush_ms, zm_flush_cb, inst);
+    if (getenv("PUTTY_DIAG"))
+        fprintf(stderr, "[zmodem] holding bytes; flush timer set for %d ms\n",
+                inst->zm_flush_ms);
 }
 
 /*
@@ -982,6 +1043,13 @@ static void zm_feed(GtkFrontend *inst, const void *data, size_t len)
         sfree(tmp);
     }
     inst->zm_in_engine = false;
+
+    /*
+     * PuTTY-beter: the engine may be holding a partial-prologue byte (an
+     * interactive '*'). Arm (or re-arm, or cancel) the flush timer so that byte
+     * is not left off the screen when the stream goes quiet.
+     */
+    zm_schedule_flush(inst);
 }
 
 /*

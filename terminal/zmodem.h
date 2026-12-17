@@ -145,6 +145,25 @@ void zmodem_feed_in(Zmodem *zm, const void *data, size_t len);
 bool zmodem_active(Zmodem *zm);
 
 /*
+ * Prologue detection holds back bytes that could open a transfer - a lone '*'
+ * is the everyday case - until the next byte either completes the prologue or
+ * rules it out. In an interactive session a '*' is usually just data and
+ * nothing follows it, so the hold would leave its echo off the screen until
+ * the user happened to type something else.
+ *
+ * The front end therefore calls zmodem_holding() after every feed and, when it
+ * is true, starts a short one-shot timer; if the stream then goes quiet the
+ * timer calls zmodem_flush(), which releases the held bytes to the terminal.
+ * A real transfer's prologue arrives as one burst, far inside the timeout, so
+ * detection is unaffected - and once a transfer starts nothing is held at all.
+ *
+ * Flushing never discards protocol: it only ever releases bytes that are still
+ * a partial prologue match, and only while no transfer has been detected.
+ */
+bool zmodem_holding(Zmodem *zm);
+void zmodem_flush(Zmodem *zm);
+
+/*
  * A key the user typed while a transfer was running. Almost everything is
  * discarded; the cancel key is what matters, because the terminal emulator is
  * not seeing this input and so cannot interpret it itself.

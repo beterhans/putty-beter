@@ -2590,6 +2590,19 @@ void setup_config_box(struct controlbox *b, bool midsession,
               HELPCTX(no_help));
 
     /*
+     * PuTTY-beter: the ZMODEM prologue scanner holds a '*' in case a file
+     * transfer is starting; this is how long the output must stay quiet before
+     * a held '*' is shown, so an interactive '*' is not left invisible.
+     */
+    ctrl_editbox(s, "Milliseconds of quiet before a held '*' is shown:",
+                 NO_SHORTCUT, 20, HELPCTX(no_help),
+                 conf_editbox_handler, I(CONF_zmodem_flush_ms), ED_INT);
+    ctrl_text(s, "(A real sz/rz transfer announces itself in one burst, far"
+              " inside this, so file transfer is never delayed. Smaller shows"
+              " a typed '*' sooner; larger waits longer. Default: 300.)",
+              HELPCTX(no_help));
+
+    /*
      * PuTTY-beter: hand this session to an AI agent over MCP (PLAN.md
      * section 7). Its own panel, because it is not really a session setting
      * like the others - it changes who can type into the window.

@@ -404,6 +404,9 @@ static void start_backend(WinGuiSeat *wgs)
  */
 #define EXIT_TIMER_ID      1           /* the countdown itself */
 #define EXIT_KEEP_TIMER_ID 2           /* how long "kept open" is shown */
+#define ZM_FLUSH_TIMER_ID  3           /* PuTTY-beter: release a held '*' once
+                                         * the output stream goes quiet; the
+                                         * interval is CONF_zmodem_flush_ms */
 
 static int exit_debug_flag = -1;
 static bool exit_debug(void)
@@ -3360,6 +3363,20 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT message,
                 SetWindowText(wgs->exit_status, "");
                 ShowWindow(wgs->exit_status, SW_HIDE);
             }
+            return 0;
+        }
+        if (wParam == ZM_FLUSH_TIMER_ID) {
+            /*
+             * PuTTY-beter: the output stream has been quiet this long while the
+             * ZMODEM engine was holding a partial-prologue byte (an interactive
+             * '*'). Release it to the screen so the echo is not left invisible.
+             * One-shot: kill the timer, then flush.
+             */
+            KillTimer(hwnd, ZM_FLUSH_TIMER_ID);
+            if (getenv("PUTTY_DIAG"))
+                fprintf(stderr, "[zmodem] flush timer fired, releasing held "
+                        "prologue bytes\n");
+            zmodem_flush(wgs->zmodem);
             return 0;
         }
         break;
@@ -6733,6 +6750,14 @@ static void zm_start(WinGuiSeat *wgs)
 
     if (wgs->zmodem)
         return;
+    /*
+     * PuTTY-beter: the flush-timeout setting (CONF_zmodem_flush_ms), read once
+     * per session. A 0/negative entry means "release as soon as the stream is
+     * idle"; the saved default (300) comes from conf.h.
+     */
+    wgs->zm_flush_ms = conf_get_int(wgs->conf, CONF_zmodem_flush_ms);
+    if (wgs->zm_flush_ms < 1)
+        wgs->zm_flush_ms = 1;
     memset(&cb, 0, sizeof(cb));
     cb.ctx = wgs;
     cb.send = zm_send;
@@ -6769,6 +6794,28 @@ static void zm_stop(WinGuiSeat *wgs)
     sfree(wgs->zm_pending);
     wgs->zm_pending = NULL;
     wgs->zm_pendinglen = wgs->zm_pendingalloc = 0;
+    KillTimer(wgs->term_hwnd, ZM_FLUSH_TIMER_ID);
+}
+
+/*
+ * PuTTY-beter: (re)arm the one-shot flush timer after a feed. When the engine
+ * is holding a partial-prologue byte (an interactive '*') the timer is set so
+ * it measures silence from the *last* output; when nothing is held it is
+ * cancelled, because there is then nothing to release. KillTimer on an
+ * inactive timer is harmless, and SetTimer after it guarantees a fresh
+ * zm_flush_ms countdown. See zmodem.h for why the hold exists at all.
+ */
+static void zm_schedule_flush(WinGuiSeat *wgs)
+{
+    if (!wgs->zmodem)
+        return;
+    KillTimer(wgs->term_hwnd, ZM_FLUSH_TIMER_ID);
+    if (zmodem_holding(wgs->zmodem)) {
+        SetTimer(wgs->term_hwnd, ZM_FLUSH_TIMER_ID, wgs->zm_flush_ms, NULL);
+        if (getenv("PUTTY_DIAG"))
+            fprintf(stderr, "[zmodem] holding bytes; flush timer set for "
+                    "%d ms\n", wgs->zm_flush_ms);
+    }
 }
 
 /*
@@ -6806,6 +6853,13 @@ static void zm_feed(WinGuiSeat *wgs, const void *data, size_t len)
         sfree(tmp);
     }
     wgs->zm_in_engine = false;
+
+    /*
+     * PuTTY-beter: the engine may be holding a partial-prologue byte (an
+     * interactive '*'). Arm (or re-arm, or cancel) the flush timer so that byte
+     * is not left off the screen when the stream goes quiet.
+     */
+    zm_schedule_flush(wgs);
 }
 
 /*

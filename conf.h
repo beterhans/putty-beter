@@ -966,6 +966,18 @@ CONF_OPTION(zmodem_dir,
      * Saving it unconditionally is what makes it sticky.
      */
 )
+CONF_OPTION(zmodem_flush_ms,
+    VALUE_TYPE(INT), /* in milliseconds */
+    DEFAULT_INT(300),
+    SAVE_KEYWORD("ZmodemFlushMs"),
+    /*
+     * PuTTY-beter: how long the output stream must stay quiet before the
+     * ZMODEM prologue scanner releases a byte it was holding - an interactive
+     * '*' - to the screen. A real transfer's prologue arrives as one burst,
+     * far inside this, so sz/rz is unaffected; it only bounds how long a lone
+     * '*' can stay invisible. Smaller shows it sooner; larger waits longer.
+     */
+)
 CONF_OPTION(mcp_enabled,
     VALUE_TYPE(BOOL),
     DEFAULT_BOOL(false),
